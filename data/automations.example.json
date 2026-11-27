@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "ruleexample1",
+      "name": "示例异常关键字告警日志",
+      "enabled": false,
+      "trigger_type": "keyword",
+      "schedule_kind": "interval",
+      "daily_time": "08:00",
+      "once_at": "",
+      "interval_seconds": 300,
+      "target_service_id": "*",
+      "keyword": "ERROR",
+      "use_regex": false,
+      "target_status": "stopped",
+      "cooldown_sec": 10,
+      "commands": [
+        "echo [%date% %time%] Detected ERROR >> D:\\scripts\\alerts.log"
+      ],
+      "working_dir": "D:\\scripts",
+      "last_triggered_at": null,
+      "last_result": "",
+      "run_count": 0
+    }
+  ]
+}

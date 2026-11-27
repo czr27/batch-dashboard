@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "id": "example00001",
+      "name": "示例常驻 Web 服务",
+      "bat_path": "D:\\scripts\\demo_web\\start_server.bat",
+      "working_dir": "D:\\scripts\\demo_web",
+      "args": "",
+      "start_mode": "keep_alive",
+      "keep_alive_delay_sec": 3,
+      "schedule": {
+        "schedule_type": "on_boot",
+        "time_mode": "daily",
+        "daily_time": "08:00",
+        "once_at": "",
+        "interval_seconds": 1800,
+        "run_on_boot_too": true,
+        "conflict_policy": "skip"
+      },
+      "hide_child_consoles": true,
+      "sort_order": 0,
+      "notes": "8080"
+    },
+    {
+      "id": "example00002",
+      "name": "示例每日定时脚本",
+      "bat_path": "python",
+      "working_dir": "D:\\scripts\\daily_tasks",
+      "args": "daily_job.py",
+      "start_mode": "scheduled",
+      "keep_alive_delay_sec": 3,
+      "schedule": {
+        "schedule_type": "at_time",
+        "time_mode": "daily",
+        "daily_time": "08:00",
+        "once_at": "",
+        "interval_seconds": 3600,
+        "run_on_boot_too": false,
+        "conflict_policy": "skip"
+      },
+      "hide_child_consoles": true,
+      "sort_order": 1,
+      "notes": ""
+    }
+  ]
+}

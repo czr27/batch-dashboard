@@ -1,0 +1,175 @@
+# =========================================================
+# 1. Secrets, Credentials, Accounts & Personal Configs
+# =========================================================
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Private keys, certificates & auth tokens
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+*.crt
+*.der
+*.jks
+*.keystore
+id_rsa*
+id_ed25519*
+*secret*
+*secrets*
+*credential*
+*credentials*
+*token*
+*tokens*
+*apikey*
+*api_key*
+*password*
+*passwd*
+cookies.txt
+*cookies*.json
+*cookies*.txt
+auth.json
+*auth_state*
+*session*.json
+*.session
+
+# Local parameter & configuration files (keep sanitized templates!)
+config.json
+config.yaml
+config.yml
+config.toml
+config.ini
+settings.json
+settings.yaml
+settings.yml
+settings.ini
+local.settings.json
+appsettings.Development.json
+appsettings.Local.json
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.ini
+*.local.toml
+
+# Project runtime data & personal service/automation configs
+data/services.json
+data/automations.json
+data/restore_running.json
+data/*.tmp
+data/*.log
+
+# Explicitly allow sanitized example/template files
+!*.example
+!*.example.*
+!*example.json
+!*example.yaml
+!*example.yml
+!*example.ini
+!*example.toml
+!*.sample.*
+!*.template.*
+!data/services.example.json
+!data/automations.example.json
+
+# Local databases, user caches & runtime logs
+*.log
+logs/
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# =========================================================
+# 2. Compiled Executables, Binaries & Debug Symbols
+# =========================================================
+*.exe
+*.dll
+*.so
+*.dylib
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.a
+*.o
+*.obj
+*.zip
+*.7z
+*.rar
+*.tar.gz
+
+# =========================================================
+# 3. Python Caches & Virtual Environments
+# =========================================================
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+venv/
+.venv/
+env/
+ENV/
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.spec.bak
+
+# =========================================================
+# 4. Frontend Node Dependencies & Build Outputs
+# =========================================================
+node_modules/
+frontend/node_modules/
+frontend/dist/
+dist-ssr/
+out/
+release/
+.cache/
+.parcel-cache/
+.turbo/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+*.tsbuildinfo
+
+# =========================================================
+# 5. OS, Editor & AI Workspace Metadata
+# =========================================================
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+*.swp
+*.swo
+*.bak
+*.tmp
+*.temp
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
