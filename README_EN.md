@@ -99,3 +99,11 @@ Batch Dashboard/
 
 ### v1.0.0 (2026-11-27)
 - Initial public release featuring the decoupled Web Gateway + Persistent Daemon architecture, Windows Job Object process-tree management, interactive ConPTY web terminals, auto keep-alive and scheduled execution, multi-trigger automation rules, 24-hour performance telemetry charts, quick port health probing, and adaptive WebP remote screen control.
+
+## Support & Sponsor
+
+If you find this project helpful, please consider giving it a **⭐ Star** in the top-right corner! Your support keeps this project alive and growing. You can also buy the author a coffee via WeChat Sponsor ☕:
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/czr27/.github/main/assets/wechat-sponsor.jpg" width="200" alt="WeChat Sponsor QR Code" />
+</p>

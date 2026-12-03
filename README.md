@@ -99,3 +99,11 @@ Batch Dashboard/
 
 ### v1.0.0 (2026-11-27)
 - 初始公开发布：实现 Web 网关与常驻守护引擎双层架构、Windows Job Object 进程树接管、ConPTY 实时 Web 终端、崩溃保活与定时调度、自动化触发规则、24 小时性能监控面板、Web 端口快速访问及远程屏幕控制功能。
+
+## 支持与赞赏
+
+如果这个项目对你有帮助，欢迎点亮右上角的 **⭐ Star** 支持一下！你的鼓励是持续维护与更新的最大动力。也欢迎通过微信扫码赞赏，请作者喝杯咖啡 ☕：
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/czr27/.github/main/assets/wechat-sponsor.jpg" width="200" alt="微信赞赏码" />
+</p>
