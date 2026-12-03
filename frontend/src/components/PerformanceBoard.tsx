@@ -17,6 +17,7 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import { api } from "../api";
+import { ProcessTreePanel } from "./ProcessTreePanel";
 import type { MetricsPoint, ServiceSnapshot, SystemOverview } from "../types";
 import type { MetricsRange } from "../App";
 
@@ -334,6 +335,18 @@ export const PerformanceBoard: React.FC<Props> = ({
   const toggleProcExpand = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
     setExpandedProcs((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const handleToggleExempt = async (
+    svcId: string,
+    exePath: string,
+    nextExempt: boolean
+  ) => {
+    try {
+      await api.setExemptPath(svcId, exePath, nextExempt);
+    } catch {
+      // ignore
+    }
   };
 
   React.useEffect(() => {
@@ -1086,8 +1099,8 @@ export const PerformanceBoard: React.FC<Props> = ({
                 {visibleServices.map((svc) => {
                   const isRunning = svc.is_alive || svc.status === "running";
                   return (
+                    <React.Fragment key={svc.id}>
                     <tr
-                      key={svc.id}
                       onDoubleClick={() => onOpenTerminal(svc.id)}
                       className={`hover:bg-[#f6f8fa] cursor-pointer transition ${
                         isRunning ? "" : "opacity-65"
@@ -1112,8 +1125,19 @@ export const PerformanceBoard: React.FC<Props> = ({
                           {isRunning ? "运行中" : "已停止"}
                         </span>
                       </td>
-                      <td className="px-3.5 py-2.5 text-right tabular-nums text-[#007acc] font-medium">
-                        {svc.process_count}
+                      <td
+                        onClick={(e) => toggleProcExpand(e, svc.id)}
+                        title="点击展开查看父子/派生进程并配置路径豁免"
+                        className="px-3.5 py-2.5 text-right tabular-nums text-[#007acc] font-medium hover:underline cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-1 justify-end">
+                          {expandedProcs[svc.id] ? (
+                            <ChevronDown className="w-3 h-3" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3" />
+                          )}
+                          {svc.process_count}
+                        </span>
                       </td>
                       <td
                         className={`px-3.5 py-2.5 text-right tabular-nums font-semibold ${
@@ -1139,7 +1163,11 @@ export const PerformanceBoard: React.FC<Props> = ({
                       <td className="px-3.5 py-2.5 text-right tabular-nums text-[#424242]">
                         {svc.metrics.disk_write_mb_s.toFixed(2)}
                       </td>
-                      <td className="px-3.5 py-2.5 font-mono text-[11px] text-[#616161] max-w-xs truncate">
+                      <td
+                        onClick={(e) => toggleProcExpand(e, svc.id)}
+                        title="点击展开查看父子/派生进程并配置路径豁免"
+                        className="px-3.5 py-2.5 font-mono text-[11px] text-[#616161] max-w-xs truncate hover:text-[#007acc] cursor-pointer"
+                      >
                         {svc.processes.length > 0
                           ? svc.processes.map((p) => `${p.name}(#${p.pid})`).join(", ")
                           : "-"}
@@ -1159,12 +1187,13 @@ export const PerformanceBoard: React.FC<Props> = ({
                           <button
                             onClick={() => runTableAction(svc.id, "restart")}
                             disabled={
+                              !isRunning ||
                               !!tableBusy[svc.id] ||
                               svc.status === "restarting" ||
                               svc.status === "stopping" ||
                               svc.status === "starting"
                             }
-                            title="重启"
+                            title={!isRunning ? "服务未启动" : "重启"}
                             className="p-1 rounded hover:bg-[#e8e8e8] text-[#424242] disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <RotateCw
@@ -1192,6 +1221,14 @@ export const PerformanceBoard: React.FC<Props> = ({
                         </div>
                       </td>
                     </tr>
+                    {expandedProcs[svc.id] && (
+                      <tr className="bg-[#fafbfc]">
+                        <td colSpan={9} className="px-4 py-2.5">
+                          <ProcessTreePanel svc={svc} />
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
                   );
                 })}
               </tbody>
@@ -1264,66 +1301,8 @@ export const PerformanceBoard: React.FC<Props> = ({
                 </button>
               </div>
 
-              {/* Expandable Process Tree Hierarchy (Parent-Child vs Sibling) */}
-              {expandedProcs[svc.id] && (
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="text-[11px] font-mono text-[#424242] bg-[#f6f8fa] px-3 py-2 rounded-md border border-[#e1e4e8] space-y-1"
-                >
-                  {svc.processes.length === 0 ? (
-                    <div className="text-[#8c8c8c]">当前无运行进程</div>
-                  ) : (
-                    (() => {
-                      const pidSet = new Set(svc.processes.map((p) => p.pid));
-                      const childrenMap: Record<number, typeof svc.processes> = {};
-                      const roots: typeof svc.processes = [];
-                      for (const p of svc.processes) {
-                        if (p.ppid && pidSet.has(p.ppid) && p.ppid !== p.pid) {
-                          (childrenMap[p.ppid] ||= []).push(p);
-                        } else {
-                          roots.push(p);
-                        }
-                      }
-                      const renderNode = (
-                        node: (typeof svc.processes)[0],
-                        depth: number
-                      ): React.ReactNode => (
-                        <div key={node.pid}>
-                          <div
-                            className="flex items-center gap-1.5 py-0.5"
-                            style={{ paddingLeft: `${depth * 14}px` }}
-                          >
-                            <span className="text-[#8c8c8c]">
-                              {depth === 0 ? "●" : "└─"}
-                            </span>
-                            <span className="font-semibold text-[#1f2328]">
-                              {node.name}
-                            </span>
-                            <span className="text-[#007acc]">#{node.pid}</span>
-                            {depth === 0 && roots.length > 1 && (
-                              <span className="text-[10px] px-1 rounded bg-[#e8eaed] text-[#616161]">
-                                并列
-                              </span>
-                            )}
-                            {node.cmdline && (
-                              <span
-                                className="text-[10px] text-[#616161] truncate max-w-md"
-                                title={node.cmdline}
-                              >
-                                {node.cmdline}
-                              </span>
-                            )}
-                          </div>
-                          {(childrenMap[node.pid] || []).map((child) =>
-                            renderNode(child, depth + 1)
-                          )}
-                        </div>
-                      );
-                      return roots.map((r) => renderNode(r, 0));
-                    })()
-                  )}
-                </div>
-              )}
+              {/* Expandable Process Tree Hierarchy (Root / Child / Detached + Bypass Toggle) */}
+              {expandedProcs[svc.id] && <ProcessTreePanel svc={svc} />}
 
               {/* Mini Sparkline Panels: Dynamically adapt grid columns & redraw to full width */}
               <div

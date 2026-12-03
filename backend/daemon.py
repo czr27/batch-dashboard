@@ -11,7 +11,10 @@ import json
 import os
 from pathlib import Path
 
+from typing import List
+
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
 import uvicorn
 
 from .automation import AutomationEngine, AutomationRule, AutomationStore
@@ -125,6 +128,20 @@ async def clear_service_terminal(service_id: str):
     return {"ok": True}
 
 
+class ExemptPathRequest(BaseModel):
+    exe_path: str
+    exempt: bool
+
+
+@daemon_app.post("/api/services/{service_id}/exempt-path")
+async def toggle_exempt_path(service_id: str, req: ExemptPathRequest):
+    try:
+        rt = await asyncio.to_thread(manager.set_exempt_path, service_id, req.exe_path, req.exempt)
+        return {"ok": True, "service": rt.to_snapshot()}
+    except KeyError:
+        raise HTTPException(status_code=404, detail="服务不存在")
+
+
 @daemon_app.post("/api/keep-alive/start-missing")
 async def start_missing_keep_alive():
     result = await manager.start_missing_keep_alive()
@@ -142,6 +159,16 @@ async def get_metrics_history(range: str = Query(default="3m")):
     if range not in ("3m", "10m", "1h", "24h"):
         range = "3m"
     return manager.get_metrics_history_bundle(range)
+
+
+class QuickAccessCheckRequest(BaseModel):
+    ports: List[int] = []
+
+
+@daemon_app.post("/api/quick-access/check")
+async def check_quick_access_ports(req: QuickAccessCheckRequest):
+    status = await manager.probe_active_ports_now(req.ports)
+    return {"status": status}
 
 
 # ── Automation & Scheduled Rules ──────────────────────────────────────────

@@ -13,6 +13,7 @@ import threading
 import time
 from typing import Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
+import httpx
 import psutil
 import winpty
 
@@ -442,7 +443,7 @@ class ServiceRuntime:
 
         # Refresh immediate process snapshot
         procs = await asyncio.to_thread(self.check_alive_raw)
-        self.active_processes = [self._safe_brief(p) for p in procs]
+        self.active_processes = self._build_process_briefs(procs)
         self._on_state_change()
         return True
 
@@ -535,18 +536,22 @@ class ServiceRuntime:
         self._on_state_change()
 
     def _kill_all_and_wait_sync(self) -> None:
-        # 1. Kill the entire Windows Job Object process tree and wait until 0 alive processes
+        # 1. Kill non-exempt processes in the Windows Job Object and wait until they exit
+        exempt_pids: List[int] = []
         if self.job is not None:
             try:
-                self.job.terminate_and_wait(timeout=8.0)
+                exempt_pids = self.job.terminate_and_wait(
+                    timeout=8.0,
+                    exempt_paths=self.config.exempt_paths,
+                )
             except Exception:
                 pass
 
-        # 2. Also ensure root ConPTY pid is dead if somehow outside job
+        # 2. Also ensure root ConPTY pid is dead if not exempt
         if self.pty is not None:
             try:
                 pid = self.pty.pid
-                if pid and psutil.pid_exists(pid):
+                if pid and pid not in exempt_pids and psutil.pid_exists(pid):
                     psutil.Process(pid).kill()
             except Exception:
                 pass
@@ -600,9 +605,70 @@ class ServiceRuntime:
             cmd = " ".join(p.cmdline() or [])
             if len(cmd) > 240:
                 cmd = cmd[:237] + "..."
-            return ProcessBrief(pid=p.pid, name=p.name(), ppid=p.ppid(), cmdline=cmd)
+            exe = ""
+            try:
+                exe = p.exe()
+            except Exception:
+                pass
+            return ProcessBrief(
+                pid=p.pid,
+                name=p.name(),
+                ppid=p.ppid(),
+                cmdline=cmd,
+                exe_path=exe,
+            )
         except Exception:
-            return ProcessBrief(pid=p.pid, name="process", ppid=None, cmdline="")
+            return ProcessBrief(pid=p.pid, name="process", ppid=None, cmdline="", exe_path="")
+
+    @staticmethod
+    def _matches_bypass_rule(b: ProcessBrief, rules: List[str]) -> bool:
+        if not rules:
+            return False
+        norm_cmd = " ".join((b.cmdline or "").strip().lower().split())
+        norm_exe = (
+            os.path.normcase(os.path.normpath(b.exe_path)) if b.exe_path else ""
+        )
+        for raw in rules:
+            r = raw.strip()
+            if not r:
+                continue
+            r_cmd = " ".join(r.strip('"').lower().split())
+            if norm_cmd and norm_cmd == r_cmd:
+                return True
+            if norm_exe and os.path.normcase(os.path.normpath(r.strip('"'))) == norm_exe:
+                return True
+        return False
+
+    def _build_process_briefs(self, procs: List[psutil.Process]) -> List[ProcessBrief]:
+        briefs = [self._safe_brief(p) for p in procs]
+        pid_set = {b.pid for b in briefs}
+        rules = [x.strip() for x in (self.config.exempt_paths or []) if x and x.strip()]
+        direct_pids: Set[int] = set()
+        for b in briefs:
+            if self.root_pid and b.pid == self.root_pid:
+                b.kind = "root"
+            elif b.ppid and b.ppid in pid_set and b.ppid != b.pid:
+                b.kind = "child"
+            else:
+                b.kind = "detached"
+            if rules and self._matches_bypass_rule(b, rules):
+                b.exempt = True
+                b.bypass_mode = "direct"
+                direct_pids.add(b.pid)
+
+        # Propagate inherited Bypass to all descendants of direct Bypass processes
+        if direct_pids:
+            bypassed = set(direct_pids)
+            changed = True
+            while changed:
+                changed = False
+                for b in briefs:
+                    if b.pid not in bypassed and b.ppid and b.ppid in bypassed:
+                        bypassed.add(b.pid)
+                        b.exempt = True
+                        b.bypass_mode = "inherited"
+                        changed = True
+        return briefs
 
     def to_snapshot(self) -> ServiceRuntimeSnapshot:
         next_run = self.pending_keep_alive_at or self.next_schedule_at
@@ -644,8 +710,16 @@ class ProcessManager:
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._supervisor_task: Optional[asyncio.Task[None]] = None
         self._metrics_task: Optional[asyncio.Task[None]] = None
+        self._port_probe_task: Optional[asyncio.Task[None]] = None
+        self._port_probe_event: Optional[asyncio.Event] = None
 
         self._dashboard_subscribers: Set[asyncio.Queue[DashboardPushPayload]] = set()
+
+        # Background HTTP/HTTPS reachability cache for active listening ports (including __self__)
+        self.port_proto_map: Dict[str, Optional[str]] = {}
+        self._latest_pid_ports: Dict[int, Set[int]] = {}
+        self._self_listening_ports: List[int] = [51773, 51774]
+        self._last_probed_port_set: Set[int] = set()
 
         # Cached psutil.Process instances for accurate delta CPU% and Disk IO/s across 2s intervals
         self._proc_cache: Dict[Tuple[int, float], psutil.Process] = {}
@@ -682,8 +756,10 @@ class ProcessManager:
             self.runtimes[cfg.id] = rt
             self._ordered_ids.append(cfg.id)
 
+        self._port_probe_event = asyncio.Event()
         self._supervisor_task = asyncio.create_task(self._supervisor_loop())
         self._metrics_task = asyncio.create_task(self._metrics_loop())
+        self._port_probe_task = asyncio.create_task(self._port_probe_loop())
 
         # Trigger scheduled services configured to run on dashboard startup
         asyncio.create_task(self._run_boot_schedules())
@@ -736,7 +812,7 @@ class ProcessManager:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def shutdown(self) -> None:
-        for task in (self._supervisor_task, self._metrics_task):
+        for task in (self._supervisor_task, self._metrics_task, self._port_probe_task):
             if task:
                 task.cancel()
         # Cleanly stop all managed processes on backend shutdown
@@ -788,6 +864,7 @@ class ProcessManager:
             keep_alive_delay_sec=payload.keep_alive_delay_sec,
             schedule=payload.schedule,
             hide_child_consoles=payload.hide_child_consoles,
+            exempt_paths=[p.strip().strip('"') for p in payload.exempt_paths if p.strip()],
             sort_order=len(self._ordered_ids),
             notes=payload.notes.strip(),
         )
@@ -834,6 +911,7 @@ class ProcessManager:
         rt.config.keep_alive_delay_sec = payload.keep_alive_delay_sec
         rt.config.schedule = payload.schedule
         rt.config.hide_child_consoles = payload.hide_child_consoles
+        rt.config.exempt_paths = [p.strip().strip('"') for p in payload.exempt_paths if p.strip()]
         rt.config.notes = payload.notes.strip()
 
         if payload.start_mode != "keep_alive":
@@ -843,6 +921,29 @@ class ProcessManager:
             rt.keep_alive_armed = True
 
         rt.refresh_schedule_timer()
+        self._persist_configs()
+        self._notify_state_changed()
+        return rt
+
+    def set_exempt_path(self, service_id: str, exe_path: str, exempt: bool) -> ServiceRuntime:
+        rt = self.runtimes.get(service_id)
+        if not rt:
+            raise KeyError(service_id)
+        cleaned = exe_path.strip()
+        if not cleaned:
+            return rt
+        norm_target = " ".join(cleaned.strip('"').lower().split())
+        existing = list(rt.config.exempt_paths or [])
+        filtered = [
+            x for x in existing if " ".join(x.strip().strip('"').lower().split()) != norm_target
+        ]
+        if exempt:
+            filtered.append(cleaned)
+        rt.config.exempt_paths = filtered
+        # Refresh exempt flags (including inherited children) on current active_processes immediately
+        rt.active_processes = rt._build_process_briefs(
+            [psutil.Process(b.pid) for b in rt.active_processes if psutil.pid_exists(b.pid)]
+        )
         self._persist_configs()
         self._notify_state_changed()
         return rt
@@ -963,7 +1064,7 @@ class ProcessManager:
                 raw_pids = await asyncio.to_thread(rt.job.get_raw_pids)
                 pids_to_hide_console.update(raw_pids)
 
-            briefs = [rt._safe_brief(p) for p in alive_procs]
+            briefs = rt._build_process_briefs(alive_procs)
             if len(briefs) != len(rt.active_processes):
                 rt.active_processes = briefs
                 state_dirty = True
@@ -1116,7 +1217,13 @@ class ProcessManager:
             total_read_bps = 0.0
             total_write_bps = 0.0
 
+            briefs = rt._build_process_briefs(app_procs)
+            bypassed_pids = {b.pid for b in briefs if b.exempt}
+            measured_app_count = sum(1 for b in briefs if not b.exempt)
+
             for p in procs:
+                if p.pid in bypassed_pids:
+                    continue
                 try:
                     ctime = p.create_time()
                     key = (p.pid, ctime)
@@ -1166,12 +1273,14 @@ class ProcessManager:
                 memory_mb=mem_mb,
                 disk_read_mb_s=read_mb_s,
                 disk_write_mb_s=write_mb_s,
-                process_count=len(app_procs),
+                process_count=measured_app_count,
             )
             rt.record_metrics_point(point)
-            rt.active_processes = [rt._safe_brief(p) for p in app_procs]
+            rt.active_processes = briefs
             svc_ports: Set[int] = set()
             for p in app_procs:
+                if p.pid in bypassed_pids:
+                    continue
                 svc_ports.update(pid_ports.get(p.pid, ()))
             rt.listening_ports = sorted(svc_ports)
 
@@ -1187,19 +1296,28 @@ class ProcessManager:
             memory_percent=round(vm.percent, 1),
             memory_used_gb=round(vm.used / (1024.0**3), 2),
             memory_total_gb=round(vm.total / (1024.0**3), 2),
-            total_services=len(runtimes),
-            running_services=running_count,
-            keep_alive_total=ka_total,
-            keep_alive_running=ka_running,
+            total_services=len(runtimes) + 1,
+            running_services=running_count + 1,
+            keep_alive_total=ka_total + 1,
+            keep_alive_running=ka_running + 1,
         )
         self.latest_system = sys_overview
         self.system_history.append(sys_overview)
 
+        self._latest_pid_ports = pid_ports
         self_snap = self._build_self_snapshot(now, pid_ports)
+
+        active_ports = self._collect_active_ports()
+        if active_ports != self._last_probed_port_set:
+            self._last_probed_port_set = set(active_ports)
+            if self._loop and self._port_probe_event is not None:
+                self._loop.call_soon_threadsafe(self._port_probe_event.set)
+
         return DashboardPushPayload(
             type="dashboard_tick",
             system=sys_overview,
             services=[self_snap, *(rt.to_snapshot() for rt in runtimes)],
+            port_proto_map=dict(self.port_proto_map),
         )
 
     @staticmethod
@@ -1239,6 +1357,12 @@ class ProcessManager:
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
 
+        sorted_ports = sorted(ports_set)
+        if pid_ports:
+            self._self_listening_ports = sorted_ports
+        elif not sorted_ports and self._self_listening_ports:
+            sorted_ports = list(self._self_listening_ports)
+
         cfg = ServiceConfig(
             id="__self__",
             name="Batch Dashboard",
@@ -1257,7 +1381,7 @@ class ProcessManager:
             root_pid=os.getpid(),
             process_count=len(briefs),
             processes=briefs,
-            listening_ports=sorted(ports_set),
+            listening_ports=sorted_ports,
             started_at=None,
             last_stopped_at=None,
             restart_count=0,
@@ -1286,18 +1410,97 @@ class ProcessManager:
         )
         sys_copy = self.latest_system.model_copy(
             update={
-                "total_services": len(runtimes),
-                "running_services": running_count,
-                "keep_alive_total": ka_total,
-                "keep_alive_running": ka_running,
+                "total_services": len(runtimes) + 1,
+                "running_services": running_count + 1,
+                "keep_alive_total": ka_total + 1,
+                "keep_alive_running": ka_running + 1,
             }
         )
-        self_snap = self._build_self_snapshot(now := time.time(), {})
+        self_snap = self._build_self_snapshot(now := time.time(), self._latest_pid_ports)
         return DashboardPushPayload(
             type="state_update",
             system=sys_copy,
             services=[self_snap, *(rt.to_snapshot() for rt in runtimes)],
+            port_proto_map=dict(self.port_proto_map),
         )
+
+    # ── Background HTTP/HTTPS Port Reachability Probe Loop ────────────────
+
+    def _collect_active_ports(self) -> Set[int]:
+        ports: Set[int] = set(self._self_listening_ports)
+        for rt in self.get_ordered_runtimes():
+            if rt.status == "running" or len(rt.active_processes) > 0:
+                for p in rt.listening_ports:
+                    if 1 <= p <= 65535:
+                        ports.add(p)
+        return ports
+
+    @staticmethod
+    async def _probe_single_port(
+        client: httpx.AsyncClient, port: int
+    ) -> Tuple[int, Optional[str]]:
+        for scheme in ("http", "https"):
+            for host in ("127.0.0.1", "localhost"):
+                try:
+                    await client.get(f"{scheme}://{host}:{port}/")
+                    return port, scheme
+                except Exception:
+                    pass
+        return port, None
+
+    async def probe_active_ports_now(
+        self, extra_ports: Optional[List[int]] = None
+    ) -> Dict[str, Optional[str]]:
+        target_ports = self._collect_active_ports()
+        if extra_ports:
+            for p in extra_ports:
+                if 1 <= int(p) <= 65535:
+                    target_ports.add(int(p))
+
+        if not target_ports:
+            if self.port_proto_map:
+                self.port_proto_map = {}
+                self._notify_state_changed()
+            return {}
+
+        sorted_ports = sorted(target_ports)
+        async with httpx.AsyncClient(
+            timeout=2.0, follow_redirects=False, verify=False, trust_env=False
+        ) as client:
+            results = await asyncio.gather(
+                *(self._probe_single_port(client, p) for p in sorted_ports)
+            )
+
+        next_map: Dict[str, Optional[str]] = {
+            str(port): proto for port, proto in results
+        }
+        if next_map != self.port_proto_map:
+            self.port_proto_map = next_map
+            self._notify_state_changed()
+        return dict(self.port_proto_map)
+
+    async def _port_probe_loop(self) -> None:
+        # Allow initial metrics tick (~0.3s) to populate PID listening ports first
+        await asyncio.sleep(0.35)
+        while True:
+            try:
+                if self._port_probe_event is not None:
+                    self._port_probe_event.clear()
+                await self.probe_active_ports_now()
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                print(f"[PortProbe] Error: {exc}")
+
+            try:
+                if self._port_probe_event is not None:
+                    await asyncio.wait_for(self._port_probe_event.wait(), timeout=5.0)
+                else:
+                    await asyncio.sleep(5.0)
+            except asyncio.TimeoutError:
+                pass
+            except asyncio.CancelledError:
+                break
 
     def _notify_state_changed(self) -> None:
         if not self._loop or not self._dashboard_subscribers:

@@ -72,6 +72,12 @@ export const api = {
       method: "POST",
     }),
 
+  setExemptPath: (id: string, exePath: string, exempt: boolean) =>
+    req<{ ok: boolean; service: ServiceSnapshot }>(`/api/services/${id}/exempt-path`, {
+      method: "POST",
+      body: JSON.stringify({ exe_path: exePath, exempt }),
+    }),
+
   startMissingKeepAlive: () =>
     req<{ ok: boolean; started: number; already_running: number }>(
       "/api/keep-alive/start-missing",
@@ -137,10 +143,18 @@ export const api = {
     }),
 
   checkQuickAccessPorts: (ports: number[]) =>
-    req<{ status: Record<string, boolean> }>("/api/quick-access/check", {
+    req<{ status: Record<string, "http" | "https" | null> }>("/api/quick-access/check", {
       method: "POST",
       body: JSON.stringify({ ports }),
     }),
+
+  getClientMode: () =>
+    req<{
+      is_mobile_proxy: boolean;
+      is_mobile_ua: boolean;
+      suggested_mode: "mobile" | "desktop";
+      reason: string;
+    }>("/api/client-mode", { cache: "no-store" }),
 };
 
 export function buildWsUrl(path: string): string {

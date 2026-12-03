@@ -7,10 +7,26 @@
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
     overflow: hidden;
   }
+
+  html.bd-mobile-mode,
+  body.bd-mobile-mode {
+    overflow: visible !important;
+    height: auto !important;
+    min-height: 100vh;
+    background-color: #f3f5f8;
+  }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Custom sleek light scrollbars (VS Code Light) */

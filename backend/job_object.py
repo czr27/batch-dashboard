@@ -237,39 +237,126 @@ class WinJobObject:
             return alive + conhosts
         return alive
 
-    def terminate_and_wait(self, timeout: float = 8.0) -> None:
-        """Kill every process in the job and block until all processes are completely dead."""
+    @staticmethod
+    def _norm_cmd(text: str) -> str:
+        return " ".join(text.strip().lower().split())
+
+    @classmethod
+    def _matches_exempt(cls, proc: psutil.Process, exempt_rules: List[str]) -> bool:
+        if not exempt_rules:
+            return False
+        try:
+            exe = os.path.normcase(os.path.normpath(proc.exe()))
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            exe = ""
+        try:
+            cmdline = cls._norm_cmd(" ".join(proc.cmdline() or []))
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            cmdline = ""
+
+        for raw in exempt_rules:
+            rule = raw.strip()
+            if not rule:
+                continue
+            norm_rule_cmd = cls._norm_cmd(rule.strip('"'))
+            if cmdline and cmdline == norm_rule_cmd:
+                return True
+            if exe and os.path.normcase(os.path.normpath(rule.strip('"'))) == exe:
+                return True
+        return False
+
+    def clear_kill_on_close(self) -> None:
+        """Clear JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE so surviving exempt processes
+        are not killed by the kernel when this Job handle is closed.
+        """
         if not self._handle:
             return
+        info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+        info.BasicLimitInformation.LimitFlags = 0
+        kernel32.SetInformationJobObject(
+            self._handle,
+            JobObjectExtendedLimitInformation,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+
+    def terminate_and_wait(
+        self,
+        timeout: float = 8.0,
+        exempt_paths: Optional[List[str]] = None,
+    ) -> List[int]:
+        """Kill every non-exempt process in the job and block until all non-exempt
+        processes are dead. Returns PIDs of surviving exempt processes.
+        """
+        if not self._handle:
+            return []
+
+        exempt_rules: List[str] = [
+            p.strip() for p in (exempt_paths or []) if p and p.strip()
+        ]
 
         raw_pids = self.get_raw_pids()
-        has_protected = False
+        has_protected_or_exempt = False
         procs_by_pid: Dict[int, psutil.Process] = {}
+        direct_exempt_pids: Set[int] = set()
+
         for pid in raw_pids:
             try:
                 p = psutil.Process(pid)
                 if p.name().lower() in PROTECTED_PROCESS_NAMES:
-                    has_protected = True
+                    has_protected_or_exempt = True
+                elif self._matches_exempt(p, exempt_rules):
+                    has_protected_or_exempt = True
+                    direct_exempt_pids.add(pid)
                 else:
                     procs_by_pid[pid] = p
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
 
-        if not has_protected:
+        # Propagate Bypass to all descendants of directly bypassed processes
+        exempt_pids_set: Set[int] = set(direct_exempt_pids)
+        if direct_exempt_pids:
+            changed = True
+            while changed:
+                changed = False
+                for pid, p in list(procs_by_pid.items()):
+                    try:
+                        if p.ppid() in exempt_pids_set and pid not in exempt_pids_set:
+                            exempt_pids_set.add(pid)
+                            procs_by_pid.pop(pid, None)
+                            changed = True
+                    except (psutil.NoSuchProcess, psutil.AccessDenied):
+                        continue
+
+        exempt_pids = sorted(exempt_pids_set)
+        procs_to_kill = procs_by_pid
+
+        if not has_protected_or_exempt:
             # Atomic kernel-level termination of the entire Job Object
             kernel32.TerminateJobObject(self._handle, 1)
         else:
-            # Carefully kill every non-protected process so user's browser isn't closed
-            for p in procs_by_pid.values():
+            # Disarm KILL_ON_JOB_CLOSE so Bypass/protected processes survive handle close
+            self.clear_kill_on_close()
+            for p in procs_to_kill.values():
                 try:
                     p.kill()
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
 
-        # Strictly wait until all non-protected processes in this job are gone
+        # Strictly wait until all non-protected, non-bypassed processes in this job are gone
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
-            remaining = self.get_active_processes(exclude_SystemConhost=False)
+            remaining = []
+            for p in self.get_active_processes(exclude_SystemConhost=False):
+                if p.pid in exempt_pids_set or self._matches_exempt(p, exempt_rules):
+                    continue
+                try:
+                    if p.ppid() in exempt_pids_set:
+                        exempt_pids_set.add(p.pid)
+                        continue
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                remaining.append(p)
             if not remaining:
                 break
             for p in remaining:
@@ -278,6 +365,8 @@ class WinJobObject:
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
             time.sleep(0.05)
+
+        return exempt_pids
 
     def close(self) -> None:
         if self._handle:

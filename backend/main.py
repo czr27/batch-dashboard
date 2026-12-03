@@ -10,8 +10,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import ctypes
 import io
+import json
 import os
 from pathlib import Path
+import re
 import socket
 import string
 import subprocess
@@ -21,7 +23,7 @@ from typing import List, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 import httpx
 from pydantic import BaseModel
@@ -614,42 +616,62 @@ async def ws_screen(
         recv_task.cancel()
 
 
-class QuickAccessCheckRequest(BaseModel):
-    ports: List[int]
+_MOBILE_UA_RE = re.compile(
+    r"iPhone|iPad|iPod|Android|Mobile|Pyto|Windows Phone|webOS|BlackBerry",
+    re.IGNORECASE,
+)
+
+
+def _detect_client_context(request: Request) -> dict:
+    """Detect whether the caller is accessing via mobile proxy or mobile browser
+    based on HTTP request headers.
+    """
+    hdrs = request.headers
+    hbtp_client = (hdrs.get("x-hbtp-client") or "").strip()
+    mobile_proxy_hdr = (hdrs.get("x-mobile-proxy") or "").strip().lower()
+    bridge_client = (hdrs.get("x-bridge-client") or "").strip()
+    sec_ch_mobile = (hdrs.get("sec-ch-ua-mobile") or "").strip()
+    ua = (hdrs.get("user-agent") or "").strip()
+
+    is_mobile_proxy = False
+    reason = "桌面浏览器"
+
+    if mobile_proxy_hdr in ("1", "true", "yes", "mobile", "iphone"):
+        is_mobile_proxy = True
+        reason = f"代理请求头 X-Mobile-Proxy={mobile_proxy_hdr}"
+    elif hbtp_client and any(k in hbtp_client.lower() for k in ("iphone", "mobile", "ios", "android", "pyto")):
+        is_mobile_proxy = True
+        reason = f"代理请求头 X-HBTP-Client={hbtp_client}"
+    elif bridge_client and any(k in bridge_client.lower() for k in ("iphone", "mobile", "ios", "android", "pyto")):
+        is_mobile_proxy = True
+        reason = f"代理请求头 X-Bridge-Client={bridge_client}"
+
+    is_mobile_ua = (sec_ch_mobile == "?1") or bool(_MOBILE_UA_RE.search(ua))
+    if not is_mobile_proxy and is_mobile_ua:
+        reason = "HTTP Header: Sec-CH-UA-Mobile" if sec_ch_mobile == "?1" else "HTTP Header: Mobile User-Agent"
+
+    suggested_mode = "mobile" if (is_mobile_proxy or is_mobile_ua) else "desktop"
+    return {
+        "is_mobile_proxy": is_mobile_proxy,
+        "is_mobile_ua": is_mobile_ua,
+        "suggested_mode": suggested_mode,
+        "reason": reason,
+    }
+
+
+@app.get("/api/client-mode")
+async def get_client_mode(request: Request):
+    """Return HTTP-header-based mobile/desktop UI suggestion."""
+    return JSONResponse(
+        content=_detect_client_context(request),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
 @app.post("/api/quick-access/check")
-async def check_quick_access_ports(req: QuickAccessCheckRequest):
-    """Concurrently probe local ports for HTTP/TCP reachability (IPv4 + IPv6)."""
-    unique_ports = sorted({int(p) for p in req.ports if 1 <= int(p) <= 65535})
-
-    async def _probe(port: int) -> tuple[int, bool]:
-        # 1. Try HTTP on 127.0.0.1 and localhost (IPv6 ::1)
-        async with httpx.AsyncClient(timeout=2.5, follow_redirects=False, trust_env=False) as client:
-            for host in ("127.0.0.1", "localhost"):
-                try:
-                    await client.get(f"http://{host}:{port}/")
-                    return port, True
-                except Exception:
-                    pass
-        # 2. Fallback to raw TCP connect check in case HTTP '/' is slow or non-HTTP
-        for host in ("127.0.0.1", "::1"):
-            try:
-                _r, writer = await asyncio.wait_for(
-                    asyncio.open_connection(host, port), timeout=1.0
-                )
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except Exception:
-                    pass
-                return port, True
-            except Exception:
-                pass
-        return port, False
-
-    results = await asyncio.gather(*(_probe(p) for p in unique_ports))
-    return {"status": {str(p): ok for p, ok in results}}
+async def check_quick_access_ports(request: Request):
+    """Proxy port HTTP/HTTPS reachability check to the persistent Daemon."""
+    return await _proxy_to_daemon(request, "/api/quick-access/check")
 
 
 # ── Static Frontend Hosting (SPA) ─────────────────────────────────────────
@@ -660,11 +682,19 @@ if FRONTEND_DIST.is_dir():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
 
     @app.get("/{full_path:path}")
-    async def serve_spa(full_path: str):
+    async def serve_spa(request: Request, full_path: str):
         candidate = FRONTEND_DIST / full_path
         if full_path and candidate.is_file():
             return FileResponse(str(candidate))
         index_file = FRONTEND_DIST / "index.html"
         if index_file.is_file():
-            return FileResponse(str(index_file))
+            ctx = _detect_client_context(request)
+            ctx_json = json.dumps(ctx, ensure_ascii=False).replace("</", "<\\/")
+            html = index_file.read_text(encoding="utf-8")
+            inject = f"<script>window.__BD_CLIENT_CONTEXT__={ctx_json};</script>"
+            if "</head>" in html:
+                html = html.replace("</head>", f"  {inject}\n  </head>", 1)
+            else:
+                html = inject + html
+            return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
         raise HTTPException(status_code=404, detail="Frontend not built yet")

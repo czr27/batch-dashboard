@@ -13,6 +13,7 @@ ScheduleType = Literal["on_boot", "at_time", "interval"]
 TimeMode = Literal["daily", "once"]
 ConflictPolicy = Literal["skip", "restart"]
 ServiceStatus = Literal["stopped", "starting", "running", "stopping", "restarting"]
+PortProtocol = Literal["http", "https"]
 
 
 class ScheduleConfig(BaseModel):
@@ -38,6 +39,7 @@ class ServiceConfig(BaseModel):
     keep_alive_delay_sec: int = Field(default=3, ge=1, le=3600)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     hide_child_consoles: bool = True
+    exempt_paths: List[str] = Field(default_factory=list)
     sort_order: int = 0
     notes: str = ""
 
@@ -51,6 +53,7 @@ class ServiceCreateUpdate(BaseModel):
     keep_alive_delay_sec: int = Field(default=3, ge=1, le=3600)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     hide_child_consoles: bool = True
+    exempt_paths: List[str] = Field(default_factory=list)
     notes: str = ""
 
 
@@ -72,6 +75,10 @@ class ProcessBrief(BaseModel):
     name: str
     ppid: Optional[int] = None
     cmdline: str = ""
+    exe_path: str = ""
+    kind: Literal["root", "child", "detached"] = "child"
+    exempt: bool = False
+    bypass_mode: Literal["none", "direct", "inherited"] = "none"
 
 
 class ServiceRuntimeSnapshot(BaseModel):
@@ -109,3 +116,4 @@ class DashboardPushPayload(BaseModel):
     type: str = "dashboard_tick"
     system: SystemOverview
     services: List[ServiceRuntimeSnapshot]
+    port_proto_map: Dict[str, Optional[PortProtocol]] = Field(default_factory=dict)

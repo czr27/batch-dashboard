@@ -251,49 +251,25 @@ export const ScreenMonitor: React.FC = () => {
   };
 
   return (
-    <div ref={containerRef} className="h-full flex flex-col bg-[#f8f8f8] overflow-hidden">
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 bg-white border-b border-[#e5e5e5] shrink-0">
-        <div className="flex items-center gap-3">
+    <div ref={containerRef} className="h-full min-h-[calc(100vh-160px)] flex flex-col bg-[#f8f8f8] overflow-hidden">
+      {/* Top Toolbar: Group 1 = Quality & Network/Latency, Group 2 = Control Buttons (all equal h-8) */}
+      <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-2 px-3 sm:px-5 py-2.5 bg-white border-b border-[#e5e5e5] shrink-0">
+        <div className="hidden sm:flex items-center gap-3 shrink-0">
           <div className="flex items-center gap-2">
             <Monitor className="w-4 h-4 text-[#007acc]" />
-            <span className="font-semibold text-sm text-[#1f2328]">本机屏幕实时监视</span>
+            <span className="font-semibold text-sm text-[#1f2328] whitespace-nowrap">本机屏幕实时监视</span>
           </div>
-          <span className="text-[11px] text-[#616161] hidden sm:inline">
+          <span className="text-[11px] text-[#616161] hidden 2xl:inline whitespace-nowrap">
             （仅在打开此标签页时按需采集，切走标签页自动停止，零后台开销）
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 text-xs">
-          {/* Refresh Rate */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#616161]">刷新:</span>
-            <div className="flex bg-[#eeeeee] border border-[#d4d4d4] rounded-md p-0.5">
-              {[
-                { val: 0, label: "自适应" },
-                { val: 1, label: "1秒" },
-                { val: 2, label: "2秒" },
-                { val: 5, label: "5秒" },
-              ].map((opt) => (
-                <button
-                  key={opt.val}
-                  onClick={() => setIntervalSec(opt.val)}
-                  className={`px-2.5 py-0.5 rounded font-medium transition ${
-                    intervalSec === opt.val
-                      ? "bg-white text-[#007acc] shadow-sm"
-                      : "text-[#616161] hover:text-[#1f2328]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Quality */}
-          <div className="flex items-center gap-1.5">
-            <span className="text-[#616161]">画质:</span>
-            <div className="flex bg-[#eeeeee] border border-[#d4d4d4] rounded-md p-0.5">
+        <div className="flex flex-col lg:flex-row lg:items-center gap-2 text-xs min-w-0">
+          {/* Group 1: Quality + Refresh/Latency + Live Network Status (equal h-8) */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {/* Quality */}
+            <div className="inline-flex items-center h-8 bg-[#eeeeee] border border-[#d4d4d4] rounded-md p-0.5 shrink-0">
+              <span className="px-1.5 text-[11px] text-[#616161] whitespace-nowrap">画质</span>
               {[
                 { val: 60, label: "流畅" },
                 { val: 75, label: "标准" },
@@ -302,7 +278,7 @@ export const ScreenMonitor: React.FC = () => {
                 <button
                   key={opt.val}
                   onClick={() => setQuality(opt.val)}
-                  className={`px-2.5 py-0.5 rounded font-medium transition ${
+                  className={`h-full px-2 rounded font-medium transition whitespace-nowrap ${
                     quality === opt.val
                       ? "bg-white text-[#007acc] shadow-sm"
                       : "text-[#616161] hover:text-[#1f2328]"
@@ -312,77 +288,103 @@ export const ScreenMonitor: React.FC = () => {
                 </button>
               ))}
             </div>
+
+            {/* Refresh / Latency Mode */}
+            <div className="inline-flex items-center h-8 bg-[#eeeeee] border border-[#d4d4d4] rounded-md p-0.5 shrink-0">
+              <span className="px-1.5 text-[11px] text-[#616161] whitespace-nowrap">延迟</span>
+              {[
+                { val: 0, label: "自适应" },
+                { val: 1, label: "1秒" },
+                { val: 2, label: "2秒" },
+                { val: 5, label: "5秒" },
+              ].map((opt) => (
+                <button
+                  key={opt.val}
+                  onClick={() => setIntervalSec(opt.val)}
+                  className={`h-full px-2 rounded font-medium transition whitespace-nowrap ${
+                    intervalSec === opt.val
+                      ? "bg-white text-[#007acc] shadow-sm"
+                      : "text-[#616161] hover:text-[#1f2328]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Live Network / FPS Status Pill */}
+            <span
+              className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-md text-[11px] tabular-nums whitespace-nowrap shrink-0 ${
+                paused
+                  ? "bg-slate-100 text-slate-600 border border-slate-200"
+                  : connected
+                  ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  : "bg-rose-50 text-rose-700 border border-rose-200"
+              }`}
+            >
+              {paused ? (
+                "已暂停"
+              ) : connected ? (
+                <>
+                  <Wifi className="w-3.5 h-3.5 shrink-0" />
+                  {frameInfo.sizeKb > 0
+                    ? `${frameInfo.fps.toFixed(1)} fps · ${frameInfo.sizeKb} KB`
+                    : "已连接"}
+                </>
+              ) : (
+                <>
+                  <WifiOff className="w-3.5 h-3.5 shrink-0" /> 连接中...
+                </>
+              )}
+            </span>
           </div>
 
-          {/* Remote Control Toggle */}
-          <button
-            onClick={() => setRemoteControl((r) => !r)}
-            title="开启后：单击画面=左键，长按1秒=右键，并透传键盘输入"
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md font-medium border transition ${
-              remoteControl
-                ? "bg-[#007acc] text-white border-[#0066b8] shadow-sm"
-                : "bg-[#f3f3f3] text-[#424242] hover:bg-[#e5e5e5] border-[#d0d7de]"
-            }`}
-          >
-            <MousePointerClick className="w-3.5 h-3.5" />
-            {remoteControl ? "远控已开启" : "远程控制"}
-          </button>
+          {/* Group 2: Action Control Buttons (equal h-8) */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+            {/* Remote Control Toggle */}
+            <button
+              onClick={() => setRemoteControl((r) => !r)}
+              title="开启后：单击画面=左键，长按1秒=右键，并透传键盘输入"
+              className={`inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md font-medium border transition whitespace-nowrap shrink-0 ${
+                remoteControl
+                  ? "bg-[#007acc] text-white border-[#0066b8] shadow-sm"
+                  : "bg-[#f3f3f3] text-[#424242] hover:bg-[#e5e5e5] border-[#d0d7de]"
+              }`}
+            >
+              <MousePointerClick className="w-3.5 h-3.5 shrink-0" />
+              {remoteControl ? "远控已开启" : "远程控制"}
+            </button>
 
-          {/* Pause / Resume */}
-          <button
-            onClick={() => setPaused((p) => !p)}
-            className={`inline-flex items-center gap-1 px-3 py-1 rounded-md font-medium border transition ${
-              paused
-                ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
-                : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
-            }`}
-          >
-            {paused ? (
-              <>
-                <Play className="w-3.5 h-3.5" /> 继续监视
-              </>
-            ) : (
-              <>
-                <Pause className="w-3.5 h-3.5" /> 暂停
-              </>
-            )}
-          </button>
+            {/* Pause / Resume */}
+            <button
+              onClick={() => setPaused((p) => !p)}
+              className={`inline-flex items-center justify-center gap-1 h-8 px-3 rounded-md font-medium border transition whitespace-nowrap shrink-0 ${
+                paused
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100"
+                  : "bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100"
+              }`}
+            >
+              {paused ? (
+                <>
+                  <Play className="w-3.5 h-3.5 shrink-0" /> 继续监视
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5 shrink-0" /> 暂停
+                </>
+              )}
+            </button>
 
-          {/* Fullscreen */}
-          <button
-            onClick={handleFullscreen}
-            title="全屏查看"
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#f3f3f3] text-[#1f2328] hover:bg-[#e5e5e5] border border-[#d0d7de] transition"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            全屏
-          </button>
-
-          {/* Status Pill */}
-          <span
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] tabular-nums ${
-              paused
-                ? "bg-slate-100 text-slate-600 border border-slate-200"
-                : connected
-                ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
-                : "bg-rose-50 text-rose-700 border border-rose-200"
-            }`}
-          >
-            {paused ? (
-              "已暂停"
-            ) : connected ? (
-              <>
-                <Wifi className="w-3 h-3" />
-                {frameInfo.sizeKb > 0
-                  ? `${frameInfo.fps.toFixed(1)} fps · ${frameInfo.sizeKb} KB`
-                  : "已连接"}
-              </>
-            ) : (
-              <>
-                <WifiOff className="w-3 h-3" /> 连接中...
-              </>
-            )}
-          </span>
+            {/* Fullscreen */}
+            <button
+              onClick={handleFullscreen}
+              title="全屏查看"
+              className="inline-flex items-center justify-center gap-1 h-8 px-3 rounded-md font-medium bg-[#f3f3f3] text-[#1f2328] hover:bg-[#e5e5e5] border border-[#d0d7de] transition whitespace-nowrap shrink-0"
+            >
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+              全屏
+            </button>
+          </div>
         </div>
       </div>
 

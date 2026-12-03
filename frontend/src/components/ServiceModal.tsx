@@ -57,6 +57,7 @@ export const ServiceModal: React.FC<Props> = ({
   const [keepAliveDelay, setKeepAliveDelay] = useState(3);
   const [schedule, setSchedule] = useState<ScheduleConfig>(DEFAULT_SCHEDULE);
   const [hideChildConsoles, setHideChildConsoles] = useState(true);
+  const [exemptPathsText, setExemptPathsText] = useState("");
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -84,6 +85,7 @@ export const ServiceModal: React.FC<Props> = ({
       setKeepAliveDelay(c.keep_alive_delay_sec);
       setSchedule({ ...DEFAULT_SCHEDULE, ...c.schedule });
       setHideChildConsoles(c.hide_child_consoles);
+      setExemptPathsText((c.exempt_paths || []).join("\n"));
       setNotes(c.notes || "");
 
       const secs = c.schedule?.interval_seconds || 1800;
@@ -109,6 +111,7 @@ export const ServiceModal: React.FC<Props> = ({
       setIntervalUnit("min");
       setIntervalValue(30);
       setHideChildConsoles(true);
+      setExemptPathsText("");
       setNotes("");
       setBrowserOpen(false);
     }
@@ -191,6 +194,10 @@ export const ServiceModal: React.FC<Props> = ({
           interval_seconds: computeIntervalSeconds(),
         },
         hide_child_consoles: hideChildConsoles,
+        exempt_paths: exemptPathsText
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean),
         notes: notes.trim(),
       };
 
@@ -414,7 +421,7 @@ export const ServiceModal: React.FC<Props> = ({
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="例如：端口 8787 / 内网穿透客户端"
+                placeholder="例如：内网穿透客户端 / 每日数据同步"
                 className="w-full bg-white border border-[#d0d7de] rounded-md px-3.5 py-2 text-sm text-[#1f2328] placeholder:text-[#8c8c8c] focus:outline-none focus:border-[#007acc]"
               />
             </div>
@@ -678,6 +685,20 @@ export const ServiceModal: React.FC<Props> = ({
               className="w-4 h-4 rounded border-[#d0d7de] text-[#007acc]"
             />
           </label>
+
+          {/* Bypass Detached Process Paths / Command Lines */}
+          <div>
+            <label className="block text-xs font-medium text-[#424242] mb-1">
+              重启 / 结束时 Bypass 的派生进程（每行一条，支持完整命令行含启动参数或可执行文件路径）
+            </label>
+            <textarea
+              rows={2}
+              value={exemptPathsText}
+              onChange={(e) => setExemptPathsText(e.target.value)}
+              placeholder={"例如：E:\\Tools\\helper.exe\n也可以点击服务的「n 进程」或到「性能看板」直接勾选添加"}
+              className="w-full bg-white border border-[#d0d7de] rounded-md px-3 py-2 text-xs font-mono text-[#1f2328] placeholder:text-[#8c8c8c] focus:outline-none focus:border-[#007acc]"
+            />
+          </div>
 
           {/* Footer Buttons */}
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#e5e5e5]">

@@ -173,3 +173,6 @@ Desktop.ini
 .idea/
 .vscode/*
 !.vscode/extensions.json
+data/_start_out.txt
+data/_start_err.txt
+dbgrun.py

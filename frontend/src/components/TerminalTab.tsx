@@ -16,6 +16,7 @@ import {
   Ban,
 } from "lucide-react";
 import { api, buildWsUrl } from "../api";
+import { ProcessManagerModal } from "./ProcessTreePanel";
 import type { ServiceSnapshot } from "../types";
 
 interface Props {
@@ -37,6 +38,7 @@ export const TerminalTab: React.FC<Props> = ({
   const wsRef = useRef<WebSocket | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [procModalOpen, setProcModalOpen] = useState(false);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -243,11 +245,11 @@ export const TerminalTab: React.FC<Props> = ({
       }`}
     >
       {/* Top Interactive Action & Telemetry Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2 bg-[#f8f8f8] border-b border-[#e5e5e5] shrink-0">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-2">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 px-3 sm:px-4 py-2 bg-[#f8f8f8] border-b border-[#e5e5e5] shrink-0">
+        <div className="flex items-center justify-between sm:justify-start gap-2.5 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
             <span
-              className={`w-2.5 h-2.5 rounded-full ${
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                 isRunning
                   ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.5)]"
                   : isTransitioning
@@ -264,23 +266,25 @@ export const TerminalTab: React.FC<Props> = ({
             {service?.config.bat_path}
           </span>
 
-          {/* Process Tree Pill */}
+          {/* Process Tree Pill (Click to open Process Manager & Bypass Modal) */}
           {service && service.process_count > 0 && (
-            <div
-              className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs bg-[#eef6ff] text-[#0066b8] border border-[#cce4ff]"
-              title={service.processes.map((p) => `${p.name} (PID: ${p.pid})`).join("\n")}
+            <button
+              type="button"
+              onClick={() => setProcModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full text-xs bg-[#eef6ff] text-[#0066b8] border border-[#cce4ff] hover:bg-[#dceeff] cursor-pointer transition whitespace-nowrap shrink-0"
+              title="点击打开进程管理 & Bypass 面板"
             >
-              <Layers className="w-3.5 h-3.5" />
+              <Layers className="w-3.5 h-3.5 shrink-0" />
               <span className="tabular-nums">{service.process_count} 进程</span>
               <span className="text-[#57606a] hidden xl:inline truncate max-w-xs">
                 ({service.processes.map((p) => `${p.name}:${p.pid}`).join(", ")})
               </span>
-            </div>
+            </button>
           )}
 
           {/* Live Metrics Pill */}
           {service && isRunning && (
-            <div className="hidden md:flex items-center gap-3 text-xs text-[#424242] tabular-nums bg-white px-3 py-1 rounded-md border border-[#e0e0e0]">
+            <div className="hidden md:flex items-center gap-3 text-xs text-[#424242] tabular-nums bg-white px-3 py-1 rounded-md border border-[#e0e0e0] shrink-0">
               <span className="inline-flex items-center gap-1">
                 <Cpu className="w-3.5 h-3.5 text-[#007acc]" />
                 {service.metrics.cpu_percent.toFixed(1)}%
@@ -297,16 +301,19 @@ export const TerminalTab: React.FC<Props> = ({
           )}
         </div>
 
-        {/* Right Controls: Start / Restart / Stop / Ctrl+C / Clear */}
-        <div className="flex items-center gap-2">
+        {/* Right Controls: Start / Restart / Stop / Ctrl+C / Clear (single row, equal height, no wrap) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
           <span
-            className={`text-[11px] px-2 py-0.5 rounded ${
+            className={`inline-flex items-center h-8 text-[11px] px-2 rounded-md whitespace-nowrap shrink-0 ${
               wsConnected
                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                 : "bg-rose-50 text-rose-700 border border-rose-200"
             }`}
           >
-            {wsConnected ? "交互已连接 · 可直接键入" : "重连终端流..."}
+            <span className="sm:hidden">{wsConnected ? "已连接" : "重连中"}</span>
+            <span className="hidden sm:inline">
+              {wsConnected ? "交互已连接 · 可直接键入" : "重连终端流..."}
+            </span>
           </span>
 
           {!isRunning ? (
@@ -319,16 +326,16 @@ export const TerminalTab: React.FC<Props> = ({
                 )
               }
               disabled={!!busyAction || isTransitioning}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed transition"
+              className="inline-flex items-center justify-center gap-1 h-8 px-2.5 sm:px-3 rounded-md text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-45 disabled:cursor-not-allowed transition whitespace-nowrap shrink-0"
             >
               {busyAction === "start" || service?.status === "starting" ? (
                 <>
-                  <RotateCw className="w-3.5 h-3.5 animate-spin" />
-                  正在启动
+                  <RotateCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  启动中
                 </>
               ) : (
                 <>
-                  <Play className="w-3.5 h-3.5" />
+                  <Play className="w-3.5 h-3.5 shrink-0" />
                   启动
                 </>
               )}
@@ -338,9 +345,9 @@ export const TerminalTab: React.FC<Props> = ({
               onClick={sendCtrlC}
               disabled={!!busyAction || isTransitioning}
               title="向当前命令行发送 Ctrl+C 中断信号"
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-white text-[#424242] hover:bg-[#f0f0f0] border border-[#d0d7de] disabled:opacity-45 disabled:cursor-not-allowed transition"
+              className="inline-flex items-center justify-center gap-1 h-8 px-2.5 rounded-md text-xs font-medium bg-white text-[#424242] hover:bg-[#f0f0f0] border border-[#d0d7de] disabled:opacity-45 disabled:cursor-not-allowed transition whitespace-nowrap shrink-0"
             >
-              <Ban className="w-3.5 h-3.5 text-amber-600" />
+              <Ban className="w-3.5 h-3.5 text-amber-600 shrink-0" />
               Ctrl+C
             </button>
           )}
@@ -353,18 +360,18 @@ export const TerminalTab: React.FC<Props> = ({
                 `已重启「${service?.config.name}」（旧进程树已全部清理）`
               )
             }
-            disabled={!!busyAction || isTransitioning}
-            title="彻底杀死所有关联子进程后重新启动批处理"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-[#007acc] text-white hover:bg-[#0066b8] disabled:opacity-45 disabled:cursor-not-allowed transition"
+            disabled={!isRunning || !!busyAction || isTransitioning}
+            title={!isRunning ? "服务未启动" : "彻底杀死所有关联子进程后重新启动批处理"}
+            className="inline-flex items-center justify-center gap-1 h-8 px-2.5 sm:px-3 rounded-md text-xs font-medium bg-[#007acc] text-white hover:bg-[#0066b8] disabled:opacity-45 disabled:cursor-not-allowed transition whitespace-nowrap shrink-0"
           >
             <RotateCw
-              className={`w-3.5 h-3.5 ${
+              className={`w-3.5 h-3.5 shrink-0 ${
                 service?.status === "restarting" || busyAction === "restart"
                   ? "animate-spin"
                   : ""
               }`}
             />
-            {service?.status === "restarting" || busyAction === "restart" ? "正在重启" : "重启"}
+            {service?.status === "restarting" || busyAction === "restart" ? "重启中" : "重启"}
           </button>
 
           <button
@@ -376,27 +383,27 @@ export const TerminalTab: React.FC<Props> = ({
               )
             }
             disabled={!isRunning || !!busyAction || isTransitioning}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed transition"
+            className="inline-flex items-center justify-center gap-1 h-8 px-2.5 sm:px-3 rounded-md text-xs font-medium bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed transition whitespace-nowrap shrink-0"
           >
             {service?.status === "stopping" || busyAction === "stop" ? (
               <>
-                <RotateCw className="w-3.5 h-3.5 animate-spin" />
-                正在结束
+                <RotateCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+                结束中
               </>
             ) : (
               <>
-                <Square className="w-3.5 h-3.5" />
+                <Square className="w-3.5 h-3.5 shrink-0" />
                 结束
               </>
             )}
           </button>
 
-          <div className="h-4 w-px bg-[#d4d4d4] mx-0.5" />
+          <div className="h-4 w-px bg-[#d4d4d4] mx-0.5 shrink-0" />
 
           <button
             onClick={() => termRef.current?.scrollToBottom()}
             title="滚动到底部"
-            className="p-1.5 rounded-md text-[#616161] hover:text-[#1f2328] hover:bg-[#e8e8e8] transition"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#616161] hover:text-[#1f2328] hover:bg-[#e8e8e8] transition shrink-0"
           >
             <ArrowDownToLine className="w-4 h-4" />
           </button>
@@ -404,7 +411,7 @@ export const TerminalTab: React.FC<Props> = ({
           <button
             onClick={handleClear}
             title="清空终端回显缓存"
-            className="p-1.5 rounded-md text-[#616161] hover:text-[#1f2328] hover:bg-[#e8e8e8] transition"
+            className="inline-flex items-center justify-center w-8 h-8 rounded-md text-[#616161] hover:text-[#1f2328] hover:bg-[#e8e8e8] transition shrink-0"
           >
             <Eraser className="w-4 h-4" />
           </button>
@@ -421,6 +428,11 @@ export const TerminalTab: React.FC<Props> = ({
           </div>
         )}
       </div>
+
+      <ProcessManagerModal
+        svc={procModalOpen && service ? service : null}
+        onClose={() => setProcModalOpen(false)}
+      />
     </div>
   );
 };

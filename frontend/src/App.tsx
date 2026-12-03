@@ -13,9 +13,11 @@ import {
   WifiOff,
   Cpu,
   MemoryStick,
+  Smartphone,
 } from "lucide-react";
 import { api, buildWsUrl } from "./api";
 import { AutomationTab } from "./components/AutomationTab";
+import { MobileDashboard } from "./components/MobileDashboard";
 import { PerformanceBoard } from "./components/PerformanceBoard";
 import { QuickAccessTab } from "./components/QuickAccessTab";
 import { ScreenMonitor } from "./components/ScreenMonitor";
@@ -23,10 +25,12 @@ import { ServiceList } from "./components/ServiceList";
 import { ServiceModal } from "./components/ServiceModal";
 import { TerminalTab } from "./components/TerminalTab";
 import type {
+  ClientModeContext,
   DashboardPayload,
   MetricsPoint,
   ServiceSnapshot,
   SystemOverview,
+  UiModePreference,
 } from "./types";
 
 interface ToastItem {
@@ -51,7 +55,72 @@ const MAX_HISTORY = 300;
 
 export type MetricsRange = "3m" | "10m" | "1h" | "24h";
 
+const DEFAULT_CLIENT_CTX: ClientModeContext = {
+  is_mobile_proxy: false,
+  is_mobile_ua: false,
+  suggested_mode: "desktop",
+  reason: "桌面浏览器",
+};
+
+function readInjectedClientCtx(): ClientModeContext | null {
+  try {
+    const raw = (window as any).__BD_CLIENT_CONTEXT__;
+    if (raw && (raw.suggested_mode === "mobile" || raw.suggested_mode === "desktop")) {
+      return raw as ClientModeContext;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
 export const App: React.FC = () => {
+  const [clientCtx, setClientCtx] = useState<ClientModeContext>(
+    () => readInjectedClientCtx() || DEFAULT_CLIENT_CTX
+  );
+  const [uiModePref, setUiModePref] = useState<UiModePreference>(() => {
+    try {
+      const saved = localStorage.getItem("bd_ui_mode_pref");
+      if (saved === "mobile" || saved === "desktop" || saved === "auto") {
+        return saved;
+      }
+    } catch {
+      // ignore
+    }
+    return "auto";
+  });
+
+  const isMobileUi =
+    uiModePref === "mobile" ||
+    (uiModePref === "auto" && clientCtx.suggested_mode === "mobile");
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("bd-mobile-mode", isMobileUi);
+    document.body.classList.toggle("bd-mobile-mode", isMobileUi);
+    return () => {
+      document.documentElement.classList.remove("bd-mobile-mode");
+      document.body.classList.remove("bd-mobile-mode");
+    };
+  }, [isMobileUi]);
+
+  useEffect(() => {
+    if (readInjectedClientCtx()) return;
+    let active = true;
+    api
+      .getClientMode()
+      .then((ctx) => {
+        if (active && ctx && (ctx.suggested_mode === "mobile" || ctx.suggested_mode === "desktop")) {
+          setClientCtx(ctx);
+        }
+      })
+      .catch(() => {
+        // ignore in offline/error cases
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [system, setSystem] = useState<SystemOverview>(EMPTY_SYSTEM);
   const [services, setServices] = useState<ServiceSnapshot[]>([]);
   const [metricsRange, setMetricsRange] = useState<MetricsRange>(() => {
@@ -88,6 +157,55 @@ export const App: React.FC = () => {
   // Add / Edit Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingService, setEditingService] = useState<ServiceSnapshot | null>(null);
+
+  // Shared HTTP/HTTPS port reachability map maintained by background Daemon
+  const [portProtoMap, setPortProtoMap] = useState<
+    Record<string, "http" | "https" | null>
+  >({});
+
+  const applyPortProtoMap = useCallback(
+    (nextStatus?: Record<string, "http" | "https" | null>) => {
+      if (!nextStatus) return;
+      setPortProtoMap((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(nextStatus);
+        if (prevKeys.length === nextKeys.length) {
+          let same = true;
+          for (const k of nextKeys) {
+            if (prev[k] !== nextStatus[k]) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        return nextStatus;
+      });
+    },
+    []
+  );
+
+  const activeListeningPortsKey = useMemo(() => {
+    const ports = new Set<number>();
+    for (const s of services) {
+      if (s.is_alive || s.status === "running") {
+        for (const p of s.listening_ports || []) ports.add(p);
+      }
+    }
+    return Array.from(ports).sort((a, b) => a - b).join(",");
+  }, [services]);
+
+  const probeAllActivePorts = useCallback(async () => {
+    const ports = activeListeningPortsKey
+      ? activeListeningPortsKey.split(",").map(Number).filter(Boolean)
+      : [];
+    try {
+      const res = await api.checkQuickAccessPorts(ports);
+      applyPortProtoMap(res.status || {});
+    } catch {
+      // ignore
+    }
+  }, [activeListeningPortsKey, applyPortProtoMap]);
 
   // Restart Board Modal
   const [restartModalOpen, setRestartModalOpen] = useState(false);
@@ -155,6 +273,25 @@ export const App: React.FC = () => {
     []
   );
 
+  const handleChangeUiMode = useCallback(
+    (next: UiModePreference) => {
+      setUiModePref(next);
+      try {
+        localStorage.setItem("bd_ui_mode_pref", next);
+      } catch {
+        // ignore
+      }
+      if (next === "mobile") {
+        notify("已切换并记住「手机版 UI」", "success");
+      } else if (next === "desktop") {
+        notify("已切换并记住「桌面版 UI」", "success");
+      } else {
+        notify(`已恢复自动切换（当前检测：${clientCtx.reason}）`, "info");
+      }
+    },
+    [clientCtx.reason, notify]
+  );
+
   useEffect(() => {
     try {
       sessionStorage.setItem("bd_open_tabs", JSON.stringify(openTermIds));
@@ -183,6 +320,7 @@ export const App: React.FC = () => {
       ]);
       setSystem(dash.system);
       setServices(dash.services);
+      applyPortProtoMap(dash.port_proto_map);
 
       const map: Record<string, MetricsPoint[]> = {};
       for (const [sid, bundle] of Object.entries(hist.services || {})) {
@@ -227,6 +365,7 @@ export const App: React.FC = () => {
           if (!data || !data.services) return;
           setSystem(data.system);
           setServices(data.services);
+          applyPortProtoMap(data.port_proto_map);
 
           if (data.type === "dashboard_tick" && (metricsRange === "3m" || metricsRange === "10m")) {
             const limit = metricsRange === "3m" ? 90 : 300;
@@ -325,9 +464,45 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#ffffff] text-[#1f2328] select-none overflow-hidden">
-      {/* Top Navigation & Tab Bar (VS Code Light) */}
-      <header className="flex items-center justify-between gap-3 px-4 h-12 bg-[#f3f3f3] border-b border-[#e5e5e5] shrink-0">
+    <>
+      {isMobileUi ? (
+        <MobileDashboard
+          system={system}
+          services={services}
+          serviceMap={serviceMap}
+          historyByService={historyByService}
+          metricsRange={metricsRange}
+          onRangeChange={handleRangeChange}
+          portProtoMap={portProtoMap}
+          onRefreshPorts={probeAllActivePorts}
+          wsOnline={wsOnline}
+          activeTab={activeTab}
+          setActiveTab={setActiveTab}
+          openTermIds={openTermIds}
+          onOpenTerminal={handleOpenTerminal}
+          onCloseTerminalTab={handleCloseTerminalTab}
+          onAddClick={() => {
+            setEditingService(null);
+            setModalOpen(true);
+          }}
+          onEditClick={(svc) => {
+            setEditingService(svc);
+            setModalOpen(true);
+          }}
+          onRefresh={fetchInitialData}
+          onOpenRestartModal={() => {
+            setConfirmAllStep(false);
+            setRestartModalOpen(true);
+          }}
+          notify={notify}
+          uiModePref={uiModePref}
+          clientCtx={clientCtx}
+          onChangeUiMode={handleChangeUiMode}
+        />
+      ) : (
+        <div className="h-screen w-screen flex flex-col bg-[#ffffff] text-[#1f2328] select-none overflow-hidden">
+          {/* Top Navigation & Tab Bar (VS Code Light) */}
+          <header className="flex items-center justify-between gap-3 px-4 h-12 bg-[#f3f3f3] border-b border-[#e5e5e5] shrink-0">
         {/* Brand + Fixed Tabs + Dynamic Terminal Tabs */}
         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto py-1">
           {/* App Logo (Click to refresh dashboard) */}
@@ -486,6 +661,15 @@ export const App: React.FC = () => {
           </span>
 
           <button
+            onClick={() => handleChangeUiMode("mobile")}
+            title={`切换到手机版 UI（当前检测：${clientCtx.reason}）`}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-white text-[#424242] hover:bg-[#e8e8e8] border border-[#d0d7de] transition"
+          >
+            <Smartphone className="w-3.5 h-3.5 text-[#007acc]" />
+            手机版
+          </button>
+
+          <button
             onClick={() => {
               setConfirmAllStep(false);
               setRestartModalOpen(true);
@@ -497,6 +681,15 @@ export const App: React.FC = () => {
             重启看板
           </button>
         </div>
+        {/* Narrow-screen quick switch back to Mobile UI when locked to Desktop */}
+        <button
+          onClick={() => handleChangeUiMode("mobile")}
+          title="切回手机版 UI"
+          className="md:hidden inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-white text-[#007acc] border border-[#d0d7de] shrink-0"
+        >
+          <Smartphone className="w-3.5 h-3.5" />
+          手机版
+        </button>
       </header>
 
       {/* Main Content Area */}
@@ -504,6 +697,7 @@ export const App: React.FC = () => {
         {activeTab === "services" && (
           <ServiceList
             services={services}
+            portProtoMap={portProtoMap}
             onReorder={handleReorder}
             onOpenTerminal={handleOpenTerminal}
             onAddClick={() => {
@@ -536,7 +730,13 @@ export const App: React.FC = () => {
           <AutomationTab services={services} notify={notify} />
         )}
 
-        {activeTab === "quick" && <QuickAccessTab services={services} />}
+        {activeTab === "quick" && (
+          <QuickAccessTab
+            services={services}
+            portProtoMap={portProtoMap}
+            onRefreshPorts={probeAllActivePorts}
+          />
+        )}
 
         {/* Keep opened terminal tabs mounted while open so switching tabs is instantaneous */}
         {openTermIds.map((sid) => (
@@ -549,6 +749,8 @@ export const App: React.FC = () => {
           />
         ))}
       </main>
+        </div>
+      )}
 
       {/* Add / Edit Service Modal */}
       <ServiceModal
@@ -664,7 +866,11 @@ export const App: React.FC = () => {
       )}
 
       {/* Floating Toasts */}
-      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 pointer-events-none">
+      <div
+        className={`fixed right-4 z-50 flex flex-col gap-2 pointer-events-none ${
+          isMobileUi ? "bottom-20 left-4 items-center" : "bottom-4"
+        }`}
+      >
         {toasts.map((t) => (
           <div
             key={t.id}
@@ -680,6 +886,6 @@ export const App: React.FC = () => {
           </div>
         ))}
       </div>
-    </div>
+    </>
   );
 };

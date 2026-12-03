@@ -17,10 +17,12 @@ import {
   Zap,
 } from "lucide-react";
 import { api } from "../api";
+import { ProcessManagerModal } from "./ProcessTreePanel";
 import type { ServiceSnapshot, StartMode } from "../types";
 
 interface Props {
   services: ServiceSnapshot[];
+  portProtoMap: Record<string, "http" | "https" | null>;
   onReorder: (newOrderedIds: string[]) => void;
   onOpenTerminal: (serviceId: string) => void;
   onAddClick: () => void;
@@ -66,6 +68,7 @@ function describeSchedule(svc: ServiceSnapshot): string {
 
 export const ServiceList: React.FC<Props> = ({
   services,
+  portProtoMap,
   onReorder,
   onOpenTerminal,
   onAddClick,
@@ -79,6 +82,7 @@ export const ServiceList: React.FC<Props> = ({
   const [dragOverId, setDragOverId] = useState<string | null>(null);
   const [busyMap, setBusyMap] = useState<Record<string, string>>({});
   const [globalBusy, setGlobalBusy] = useState<string | null>(null);
+  const [procModalSvcId, setProcModalSvcId] = useState<string | null>(null);
   const filterGroupRef = useRef<HTMLDivElement | null>(null);
   const [filterWidth, setFilterWidth] = useState<number>(0);
 
@@ -416,24 +420,38 @@ export const ServiceList: React.FC<Props> = ({
                       {isRunning &&
                         svc.listening_ports &&
                         svc.listening_ports.length > 0 &&
-                        svc.listening_ports.map((port) => (
-                          <button
-                            key={port}
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              window.open(
-                                `http://127.0.0.1:${port}`,
-                                "_blank",
-                                "noopener,noreferrer"
-                              );
-                            }}
-                            title={`进程正在监听端口 ${port}，点击在浏览器打开`}
-                            className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-[#eef6ff] text-[#007acc] border border-[#cce4ff] hover:bg-[#dceeff] tabular-nums transition"
-                          >
-                            :{port}
-                          </button>
-                        ))}
+                        svc.listening_ports.map((port) => {
+                          const proto = portProtoMap[String(port)];
+                          const isWeb = proto === "http" || proto === "https";
+                          return (
+                            <button
+                              key={port}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (isWeb) {
+                                  window.open(
+                                    `${proto}://127.0.0.1:${port}`,
+                                    "_blank",
+                                    "noopener,noreferrer"
+                                  );
+                                }
+                              }}
+                              title={
+                                isWeb
+                                  ? `${proto.toUpperCase()} 可连通 (${port})，点击在浏览器打开`
+                                  : `进程正在监听端口 ${port}（非 HTTP/HTTPS 或暂未响应）`
+                              }
+                              className={`text-[11px] font-mono px-1.5 py-0.5 rounded border tabular-nums transition ${
+                                isWeb
+                                  ? "bg-[#007acc] text-white border-[#0066b8] hover:bg-[#0066b8] cursor-pointer shadow-sm"
+                                  : "bg-[#f5f9ff] text-[#8ab4e0] border-[#e2ecf7] cursor-default"
+                              }`}
+                            >
+                              :{port}
+                            </button>
+                          );
+                        })}
                       {isRunning && svc.started_at && (
                         <span className="text-[11px] text-emerald-700 tabular-nums">
                           已运行 {formatDuration(svc.started_at)}
@@ -505,18 +523,18 @@ export const ServiceList: React.FC<Props> = ({
 
                   {/* Process Tree Count + Metrics Capsule */}
                   <div className="hidden xl:flex items-center gap-3 bg-[#f6f8fa] border border-[#e1e4e8] rounded-md px-3 py-1.5 text-xs tabular-nums w-72 justify-between">
-                    <div
-                      className="flex items-center gap-1 text-[#007acc] font-medium"
-                      title={
-                        svc.processes.length > 0
-                          ? "关联进程树:\n" +
-                            svc.processes.map((p) => `• ${p.name} (PID: ${p.pid})`).join("\n")
-                          : "当前无运行进程"
-                      }
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProcModalSvcId(svc.id);
+                      }}
+                      className="flex items-center gap-1 text-[#007acc] font-medium hover:underline cursor-pointer"
+                      title="点击打开进程管理 & Bypass 面板"
                     >
                       <Layers className="w-3.5 h-3.5 text-[#616161]" />
                       <span>{svc.process_count} 进程</span>
-                    </div>
+                    </button>
                     <div className="text-[#57606a]">
                       CPU{" "}
                       <span
@@ -564,8 +582,14 @@ export const ServiceList: React.FC<Props> = ({
 
                   <button
                     onClick={(e) => handleAction(e, svc, "restart")}
-                    disabled={isSelf || isTransition || !!busy}
-                    title={isSelf ? "请使用右上角「重启看板」" : "彻底杀死全部关联进程后重新执行该批处理"}
+                    disabled={isSelf || !isRunning || isTransition || !!busy}
+                    title={
+                      isSelf
+                        ? "请使用右上角「重启看板」"
+                        : !isRunning
+                        ? "服务未启动"
+                        : "彻底杀死全部关联进程后重新执行该批处理"
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs font-medium bg-[#eef6ff] text-[#007acc] border border-[#cce4ff] hover:bg-[#dceeff] disabled:opacity-40 disabled:cursor-not-allowed transition"
                   >
                     <RotateCw
@@ -633,6 +657,11 @@ export const ServiceList: React.FC<Props> = ({
           })
         )}
       </div>
+
+      <ProcessManagerModal
+        svc={services.find((s) => s.id === procModalSvcId) || null}
+        onClose={() => setProcModalSvcId(null)}
+      />
     </div>
   );
 };

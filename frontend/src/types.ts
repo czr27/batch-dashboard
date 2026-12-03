@@ -24,6 +24,7 @@ export interface ServiceConfig {
   keep_alive_delay_sec: number;
   schedule: ScheduleConfig;
   hide_child_consoles: boolean;
+  exempt_paths?: string[];
   sort_order: number;
   notes: string;
 }
@@ -37,6 +38,7 @@ export interface ServiceFormPayload {
   keep_alive_delay_sec: number;
   schedule: ScheduleConfig;
   hide_child_consoles: boolean;
+  exempt_paths: string[];
   notes: string;
 }
 
@@ -54,6 +56,10 @@ export interface ProcessBrief {
   name: string;
   ppid?: number | null;
   cmdline?: string;
+  exe_path?: string;
+  kind?: "root" | "child" | "detached";
+  exempt?: boolean;
+  bypass_mode?: "none" | "direct" | "inherited";
 }
 
 export interface ServiceSnapshot {
@@ -91,6 +97,7 @@ export interface DashboardPayload {
   type: string;
   system: SystemOverview;
   services: ServiceSnapshot[];
+  port_proto_map?: Record<string, "http" | "https" | null>;
 }
 
 export interface FsRootsResponse {
@@ -158,4 +165,13 @@ export interface AutomationRule {
   last_triggered_at: number | null;
   last_result: string;
   run_count: number;
+}
+
+export type UiModePreference = "auto" | "mobile" | "desktop";
+
+export interface ClientModeContext {
+  is_mobile_proxy: boolean;
+  is_mobile_ua: boolean;
+  suggested_mode: "mobile" | "desktop";
+  reason: string;
 }

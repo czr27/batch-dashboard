@@ -7,12 +7,24 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
 
 import psutil
 import uvicorn
+
+# When launched via pythonw.exe (windowless), sys.stdout/stderr are None.
+# Redirect them to data/gateway.log so uvicorn logging never crashes!
+if sys.stdout is None or sys.stderr is None:
+    _log_file = Path(__file__).resolve().parent / "data" / "gateway.log"
+    _log_file.parent.mkdir(parents=True, exist_ok=True)
+    _f = open(_log_file, "a", encoding="utf-8", buffering=1)
+    if sys.stdout is None:
+        sys.stdout = _f
+    if sys.stderr is None:
+        sys.stderr = _f
 
 
 def _load_dotenv_defaults() -> None:
